@@ -62,6 +62,17 @@ export async function careBridge(req:Request,db:CareBridgeDb,secret:string|undef
   const claimed=await db.prepare('UPDATE homebase_care_links SET redeemed_at=? WHERE id=? AND redeemed_at IS NULL AND revoked_at IS NULL AND expires_at>? RETURNING id').bind(at,row.id,at).first();
   return claimed?json({id:row.id,householdId:row.householdId,userId:row.userId,expiresAt:row.expiresAt}):json({error:'Proof unavailable'},404);
  }
+ if(action==='introspect'){
+  if(!valid(b.linkId)||!identity(b.householdId)||!identity(b.userId))return json({error:'Invalid link'},400);
+  // Inspect only consent and current account eligibility, never the Today ledger.
+  const row=await db.prepare('SELECT session_id AS sessionId,expires_at AS expiresAt,revoked_at AS revokedAt FROM homebase_care_links WHERE id=? AND household_id=? AND user_id=? AND redeemed_at IS NOT NULL').bind(b.linkId,b.householdId,b.userId).first<{sessionId:string;expiresAt:number;revokedAt:number|null}>();
+  if(!row||row.revokedAt!==null)return json({version:1,authorized:false});
+  if(row.expiresAt<=at)return json({version:1,authorized:false,reason:'expired'});
+  if(!await permitted(db,b.householdId,b.userId,row.sessionId,at))return json({version:1,authorized:false});
+  // Fixed original consent deadline, not a renewed lease or a promise of continued access.
+  const still=await db.prepare('SELECT id FROM homebase_care_links WHERE id=? AND household_id=? AND user_id=? AND redeemed_at IS NOT NULL AND revoked_at IS NULL AND expires_at>?').bind(b.linkId,b.householdId,b.userId,at).first();
+  return json(still?{version:1,authorized:true,scope:'read_only',expiresAt:row.expiresAt}:{version:1,authorized:false});
+ }
  if(action==='summary'){
   if(!valid(b.linkId)||!identity(b.householdId)||!identity(b.userId))return json({error:'Invalid link'},400);
   const row=await db.prepare('SELECT session_id AS sessionId,expires_at AS expiresAt FROM homebase_care_links WHERE id=? AND household_id=? AND user_id=? AND redeemed_at IS NOT NULL AND revoked_at IS NULL AND expires_at>?').bind(b.linkId,b.householdId,b.userId,at).first<{sessionId:string;expiresAt:number}>();

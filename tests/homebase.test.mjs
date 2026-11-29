@@ -53,3 +53,28 @@ test('unrecorded is not missed, future or DST-invalid due times are not counted'
  assert.match(worker,/\(h,u\)=>readToday\(db,h,u\)/);
  assert.match(worker,/return json\(await readToday\(db,required/);
 });
+
+test('introspection verifies temporary consent only, never reads Today or renews lease',async()=>{
+ const {db,call,readCalls}=setup();const {proof}=await link(call);
+ const expected={version:1,authorized:true,scope:'read_only',expiresAt:at+LINK_MS};
+ assert.deepEqual(await (await call('introspect',proof)).json(),expected);
+ assert.deepEqual(await (await call('introspect',proof,remote,null,at+LINK_MS-1)).json(),expected);
+ assert.equal((await call('introspect',proof,{})).status,401);
+ assert.deepEqual(await (await call('introspect',{...proof,userId:'other'})).json(),{version:1,authorized:false});
+ assert.deepEqual(await (await call('introspect',proof,remote,null,at+LINK_MS)).json(),{version:1,authorized:false,reason:'expired'});
+ assert.equal(db.prepare('SELECT expires_at FROM homebase_care_links WHERE id=?').get(proof.linkId).expires_at,at+LINK_MS);
+ assert.deepEqual(readCalls,[]);db.close();
+});
+test('introspection fails closed on revocation, logout, missing passkey, membership or adult classification',async()=>{
+ for(const action of ['revoke','logout','passkey','membership','classification','session-expiry']){
+  const {db,call,readCalls}=setup();const {proof}=await link(call);
+  if(action==='revoke')await call('revoke',{householdId:'circle'},local,parent);
+  if(action==='logout')db.exec("DELETE FROM session WHERE id='s-adult'");
+  if(action==='passkey')db.exec("DELETE FROM passkey WHERE userId='adult'");
+  if(action==='membership')db.exec("DELETE FROM household_members WHERE user_id='adult'");
+  if(action==='classification')db.exec("UPDATE household_member_classes SET classification='teen' WHERE user_id='adult'");
+  if(action==='session-expiry')db.prepare("UPDATE session SET expiresAt=? WHERE id='s-adult'").run(at);
+  assert.deepEqual(await (await call('introspect',proof)).json(),{version:1,authorized:false},action);
+  assert.deepEqual(readCalls,[]);db.close();
+ }
+});
