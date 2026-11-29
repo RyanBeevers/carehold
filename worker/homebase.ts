@@ -9,7 +9,7 @@ const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache
 export const LINK_MS=600_000;
 type Session={userId:string;sessionId:string};
 type Summary={scheduled:number;unrecordedDue:number};
-type Today={entries:{event:unknown;dueAt:string|null}[]};
+type Today={entries:{event:unknown;dueAt:string|null;person?:unknown;medicationName?:unknown;dose?:unknown;time?:unknown}[]};
 export function summarizeCare(today:Today,at:number):Summary{
  return {scheduled:today.entries.length,unrecordedDue:today.entries.filter(e=>e.event===null&&e.dueAt!==null&&Date.parse(e.dueAt)<=at).length};
 }
@@ -28,8 +28,8 @@ async function permitted(db:CareBridgeDb,householdId:string,userId:string,sessio
  const expiry=typeof row.expiresAt==='number'?row.expiresAt:Date.parse(row.expiresAt);
  return Number.isFinite(expiry)&&expiry>at;
 }
-export async function careBridge(req:Request,db:CareBridgeDb,secret:string|undefined,origin:string,session:()=>Promise<Session|null>,readToday:(h:string,u:string)=>Promise<Today>,at=Date.now()){
- const path=new URL(req.url).pathname;
+export async function careBridge(req:Request,db:CareBridgeDb,secret:string|undefined,origin:string,session:()=>Promise<Session|null>,readToday:(h:string,u:string)=>Promise<Today>,at=Date.now(),schedulePilot=false){
+ const started=Date.now(),path=new URL(req.url).pathname;
  if(req.method!=='POST')return json({error:'Method not allowed'},405);
  if(!valid(secret))return json({error:'Integration disabled'},503);
  const local=/^\/api\/homebase\/(authorize|revoke)$/.exec(path),action=path.slice('/api/homebase/'.length);
@@ -43,8 +43,9 @@ export async function careBridge(req:Request,db:CareBridgeDb,secret:string|undef
  if(actor&&action==='authorize'){
   if(!identity(b.householdId)||!valid(b.challenge))return json({error:'Invalid challenge'},400);
   if(!await permitted(db,b.householdId,actor.userId,actor.sessionId,at))return json({error:'Adult care circle membership and a current Carehold session with a passkey are required'},403);
+  const extended=b.schedule===true;if(extended&&(!schedulePilot||b.confirmSchedule!==true))return json({error:'Explicit local schedule consent required'},403);
   const code=token(),id=token();
-  await db.prepare('INSERT INTO homebase_care_links(id,household_id,user_id,session_id,challenge_hash,code_hash,expires_at) VALUES(?,?,?,?,?,?,?)').bind(id,b.householdId,actor.userId,actor.sessionId,await hash(b.challenge),await hash(code),at+LINK_MS).run();
+  await db.prepare('INSERT INTO homebase_care_links(id,household_id,user_id,session_id,challenge_hash,code_hash,expires_at,schedule_enabled) VALUES(?,?,?,?,?,?,?,?)').bind(id,b.householdId,actor.userId,actor.sessionId,await hash(b.challenge),await hash(code),at+LINK_MS,extended?1:0).run();
   return json({code,expiresAt:at+LINK_MS},201);
  }
  if(actor&&action==='revoke'){
@@ -73,15 +74,28 @@ export async function careBridge(req:Request,db:CareBridgeDb,secret:string|undef
   const still=await db.prepare('SELECT id FROM homebase_care_links WHERE id=? AND household_id=? AND user_id=? AND redeemed_at IS NOT NULL AND revoked_at IS NULL AND expires_at>?').bind(b.linkId,b.householdId,b.userId,at).first();
   return json(still?{version:1,authorized:true,scope:'read_only',expiresAt:row.expiresAt}:{version:1,authorized:false});
  }
- if(action==='summary'){
+ if(action==='summary'||action==='schedule'){
   if(!valid(b.linkId)||!identity(b.householdId)||!identity(b.userId))return json({error:'Invalid link'},400);
-  const row=await db.prepare('SELECT session_id AS sessionId,expires_at AS expiresAt FROM homebase_care_links WHERE id=? AND household_id=? AND user_id=? AND redeemed_at IS NOT NULL AND revoked_at IS NULL AND expires_at>?').bind(b.linkId,b.householdId,b.userId,at).first<{sessionId:string;expiresAt:number}>();
+  const row=await db.prepare('SELECT session_id AS sessionId,expires_at AS expiresAt,schedule_enabled AS scheduleEnabled FROM homebase_care_links WHERE id=? AND household_id=? AND user_id=? AND redeemed_at IS NOT NULL AND revoked_at IS NULL AND expires_at>?').bind(b.linkId,b.householdId,b.userId,at).first<{sessionId:string;expiresAt:number;scheduleEnabled:number}>();
   if(!row||!await permitted(db,b.householdId,b.userId,row.sessionId,at))return json({error:'Link expired or revoked'},404);
-  const summary=summarizeCare(await readToday(b.householdId,b.userId),at);
+  if(action==='schedule'&&(!schedulePilot||row.scheduleEnabled!==1))return json({error:'Authorize the private schedule separately in Carehold'},403);
+  const today=await readToday(b.householdId,b.userId),summary=summarizeCare(today,at);
+  const checkedAt=at+Math.max(0,Date.now()-started);
   // Recheck after the ledger query, so concurrent membership or session revocation fails closed.
-  const still=await db.prepare('SELECT id FROM homebase_care_links WHERE id=? AND revoked_at IS NULL AND expires_at>?').bind(b.linkId,at).first();
-  if(!still||!await permitted(db,b.householdId,b.userId,row.sessionId,at))return json({error:'Link expired or revoked'},404);
-  return json({...summary,expiresAt:row.expiresAt});
+  const still=await db.prepare('SELECT id FROM homebase_care_links WHERE id=? AND revoked_at IS NULL AND expires_at>?').bind(b.linkId,checkedAt).first();
+  if(!still||!await permitted(db,b.householdId,b.userId,row.sessionId,checkedAt))return json({error:'Link expired or revoked'},404);
+  if(action==='schedule'){
+   if(today.entries.length>250)return json({error:'Schedule exceeds local preview limit'},503);
+   const entries=today.entries.map(e=>{
+    const text=(v:unknown,max:number)=>typeof v==='string'&&v.length<=max?v:null;
+    const person=text(e.person,160),medication=text(e.medicationName,200),dose=text(e.dose,200),time=text(e.time,5);
+    if(person===null||medication===null||dose===null||time===null||!/^\d{2}:\d{2}$/.test(time))throw Error('Invalid schedule projection');
+    const due=e.dueAt===null?null:Date.parse(e.dueAt);
+    return {person,medication,dose,time,state:e.event!==null?'recorded':due===null||!Number.isFinite(due)?'time_unavailable':due<=checkedAt?'unrecorded_due':'upcoming'};
+   });
+   return json({version:1,entries,expiresAt:row.expiresAt});
+  }
+  return json({...summary,expiresAt:row.expiresAt,...(schedulePilot&&row.scheduleEnabled===1?{scheduleEnabled:true}:{})});
  }
  return json({error:'Not found'},404);
 }

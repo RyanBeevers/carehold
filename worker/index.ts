@@ -190,7 +190,7 @@ async function handle(req:Request,env:CareEnv,ctx:ExecutionContext):Promise<Resp
   if(path.startsWith('/api/homebase/'))return careBridge(req,db,env.HOMEBASE_BRIDGE_SECRET,env.APP_ORIGIN,async()=>{
    const s=await makeAuth(env).api.getSession({headers:req.headers});
    return s?.user?.id&&s.session?.id?{userId:s.user.id,sessionId:s.session.id}:null;
-  },(h,u)=>readToday(db,h,u));
+  },(h,u)=>readToday(db,h,u),Date.now(),env.HOMEBASE_LOCAL_FIXTURE==='true'&&env.APP_ORIGIN==='http://localhost:8793');
   checkRequest(req,env);
   const localRedirect=localFrontendRedirect(req,env.APP_ORIGIN);
   if(localRedirect)return localRedirect;
