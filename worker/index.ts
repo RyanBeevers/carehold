@@ -1,4 +1,5 @@
 import {careBridge} from './homebase';
+import {careRedirect} from './homebase-redirect';
 import { makeAuth } from './auth';
 import { localFrontendRedirect } from './local-frontend-redirect';
 import type { CareEnv, SessionUser, ProfileRow, MedicationRow } from './types';
@@ -185,6 +186,7 @@ async function readToday(db:D1Database,hid:string,userId:string,requestedDate:st
 async function handle(req:Request,env:CareEnv,ctx:ExecutionContext):Promise<Response> {
   const url=new URL(req.url), path=url.pathname,db=env.DB;
   // Bridge requests are authenticated by the narrow handler, never by caller-supplied user IDs.
+  if(path.startsWith('/api/homebase/redirect-'))return careRedirect(req,env);
   if(path.startsWith('/api/homebase/'))return careBridge(req,db,env.HOMEBASE_BRIDGE_SECRET,env.APP_ORIGIN,async()=>{
    const s=await makeAuth(env).api.getSession({headers:req.headers});
    return s?.user?.id&&s.session?.id?{userId:s.user.id,sessionId:s.session.id}:null;

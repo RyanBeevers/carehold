@@ -593,3 +593,6 @@
 .recovery-advanced-settings .recovery-gate{margin:16px 0 0}
 .recovery-storage-alternatives{border-top:1px solid var(--line);margin:12px 0 0}
 @media(max-width:720px){.key-change-instructions code{font-size:10px}.recovery-advanced-settings .button{max-width:100%;white-space:normal}}
+
+/* Consent remains inside the normal unlocked Settings workspace. */
+.care-homebase-consent{max-width:580px;border:1px solid var(--line);background:var(--white);border-radius:16px;padding:clamp(20px,4vw,30px);margin:0 0 24px;box-shadow:var(--shadow);overflow-wrap:anywhere}.care-homebase-consent h2{font-size:clamp(29px,5vw,38px);margin:12px 0;line-height:1.08}.care-homebase-consent>p{line-height:1.55}.care-homebase-notice,.care-homebase-slip{padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-radius:9px}.care-homebase-slip{display:grid;gap:5px}.care-homebase-thread{text-align:center;color:var(--green);height:22px}.care-homebase-consent>.button{display:flex;width:100%;white-space:normal;margin-top:12px;text-decoration:none}.care-homebase-consent .muted{margin-top:14px}@media(prefers-reduced-motion:no-preference){.care-homebase-slip{animation:care-homebase-settle .3s ease-out both}@keyframes care-homebase-settle{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}}
