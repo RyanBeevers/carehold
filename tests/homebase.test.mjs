@@ -16,7 +16,7 @@ function setup(){
  db.exec("INSERT INTO households(id,name,timezone,created_by,created_at) VALUES('circle','Fictional','UTC','adult','now'),('other-circle','Other','UTC','other','now');INSERT INTO household_members(household_id,user_id,role,joined_at) VALUES('circle','adult','owner','now'),('circle','minor','member','now'),('other-circle','other','owner','now');INSERT INTO household_member_classes(household_id,user_id,classification,updated_at) VALUES('circle','adult','adult','now'),('circle','minor','teen','now'),('other-circle','other','adult','now')");
  const D1={prepare(sql){let args=[];return {bind(...a){args=a;return this;},async first(){return db.prepare(sql).get(...args)??null;},async run(){return db.prepare(sql).run(...args);}};}};
  const readCalls=[];
- const call=(action,b,headers=remote,actor=null,now=at)=>careBridge(new Request(origin+'/api/homebase/'+action,{method:'POST',headers,body:JSON.stringify(b)}),D1,secret,origin,async()=>actor,async(h,u)=>{readCalls.push([h,u]);return {entries:[{event:null,dueAt:'2026-11-28T14:00:00Z',medicationName:'private'},{event:{note:'private'},dueAt:'2026-11-28T14:00:00Z'},{event:null,dueAt:'2026-11-28T18:00:00Z'}]};},now);
+ const call=(action,b,headers=remote,actor=null,now=at,pilot=false)=>careBridge(new Request(origin+'/api/homebase/'+action,{method:'POST',headers,body:JSON.stringify(b)}),D1,secret,origin,async()=>actor,async(h,u)=>{readCalls.push([h,u]);return {date:'2026-11-28',timezone:'UTC',entries:[{event:null,dueAt:'2026-11-28T14:00:00Z',person:'Fixture',medicationName:'Fictional',dose:'Sample',time:'14:00',medicationId:'private'},{event:{note:'private'},dueAt:'2026-11-28T14:00:00Z',person:'Fixture',medicationName:'Fictional',dose:'Sample',time:'14:00'},{event:null,dueAt:'2026-11-28T18:00:00Z',person:'Fixture',medicationName:'Fictional',dose:'Sample',time:'18:00'}]};},now,pilot);
  return {db,call,readCalls};
 }
 async function link(call){const a=await call('authorize',{householdId:'circle',challenge},local,parent);assert.equal(a.status,201);const {code}=await a.json();const r=await call('redeem',{challenge,code});assert.equal(r.status,200);const x=await r.json();return {proof:{linkId:x.id,householdId:x.householdId,userId:x.userId},code};}
@@ -77,4 +77,22 @@ test('introspection fails closed on revocation, logout, missing passkey, members
   assert.deepEqual(await (await call('introspect',proof)).json(),{version:1,authorized:false},action);
   assert.deepEqual(readCalls,[]);db.close();
  }
+});
+
+test('requires separate schedule consent, strips private details and revokes on scope change',async()=>{
+ const {db,call,readCalls}=setup();const old=await link(call);
+ assert.equal((await call('schedule',old.proof,remote,null,at,true)).status,403);
+ assert.equal(readCalls.length,0);
+ assert.equal((await call('authorize',{householdId:'circle',challenge,schedule:true},local,parent,at,true)).status,403);
+ const response=await call('authorize',{householdId:'circle',challenge,schedule:true,confirmSchedule:true},local,parent,at,true);
+ assert.equal(response.status,201);const {code}=await response.json();
+ const x=await (await call('redeem',{challenge,code})).json();const proof={linkId:x.id,householdId:x.householdId,userId:x.userId};
+ assert.equal((await call('schedule',proof)).status,403);
+ const result=await (await call('schedule',proof,remote,null,at,true)).json();
+ assert.deepEqual(result.entries.map(e=>e.state),['unrecorded_due','recorded','upcoming']);
+ assert.equal(result.expiresAt,at+LINK_MS);assert.equal(result.date,'2026-11-28');assert.equal(JSON.stringify(result).includes('private'),false);
+ db.exec("UPDATE household_members SET access_scope='full' WHERE household_id='circle' AND user_id='adult'");
+ assert.equal((await call('schedule',proof,remote,null,at,true)).status,404);
+ assert.equal((await call('summary',old.proof)).status,200);
+ db.close();
 });

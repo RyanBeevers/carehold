@@ -1,4 +1,4 @@
-// Narrow, read-only bridge. No Carehold session bearer, key or clinical record is exported.
+// Narrow read-only bridge. Clinical schedule fields require separate local consent; no session bearer, keys, event details or notes leave Carehold.
 const valid=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const identity=(x:unknown):x is string=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 const hex=(b:Uint8Array)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
@@ -9,7 +9,7 @@ const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache
 export const LINK_MS=600_000;
 type Session={userId:string;sessionId:string};
 type Summary={scheduled:number;unrecordedDue:number};
-type Today={entries:{event:unknown;dueAt:string|null;person?:unknown;medicationName?:unknown;dose?:unknown;time?:unknown}[]};
+type Today={date?:unknown;timezone?:unknown;entries:{event:unknown;dueAt:string|null;person?:unknown;medicationName?:unknown;dose?:unknown;time?:unknown}[]};
 export function summarizeCare(today:Today,at:number):Summary{
  return {scheduled:today.entries.length,unrecordedDue:today.entries.filter(e=>e.event===null&&e.dueAt!==null&&Date.parse(e.dueAt)<=at).length};
 }
@@ -85,6 +85,7 @@ export async function careBridge(req:Request,db:CareBridgeDb,secret:string|undef
   const still=await db.prepare('SELECT id FROM homebase_care_links WHERE id=? AND revoked_at IS NULL AND expires_at>?').bind(b.linkId,checkedAt).first();
   if(!still||!await permitted(db,b.householdId,b.userId,row.sessionId,checkedAt))return json({error:'Link expired or revoked'},404);
   if(action==='schedule'){
+   if(typeof today.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(today.date)||typeof today.timezone!=='string'||today.timezone.length>80)return json({error:'Schedule date unavailable'},503);
    if(today.entries.length>250)return json({error:'Schedule exceeds local preview limit'},503);
    const entries=today.entries.map(e=>{
     const text=(v:unknown,max:number)=>typeof v==='string'&&v.length<=max?v:null;
@@ -93,7 +94,7 @@ export async function careBridge(req:Request,db:CareBridgeDb,secret:string|undef
     const due=e.dueAt===null?null:Date.parse(e.dueAt);
     return {person,medication,dose,time,state:e.event!==null?'recorded':due===null||!Number.isFinite(due)?'time_unavailable':due<=checkedAt?'unrecorded_due':'upcoming'};
    });
-   return json({version:1,entries,expiresAt:row.expiresAt});
+   return json({version:1,date:today.date,timezone:today.timezone,entries,expiresAt:row.expiresAt});
   }
   return json({...summary,expiresAt:row.expiresAt,...(schedulePilot&&row.scheduleEnabled===1?{scheduleEnabled:true}:{})});
  }
