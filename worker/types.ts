@@ -1,4 +1,7 @@
 export interface CareEnv {
+  HOMEBASE_INTEGRATION_STAGING?: string;
+  STAGING_ENROLLMENT_TOKEN?: string;
+  STAGING_ENROLLMENT_EXPIRES_AT?: string;
   DB: D1Database;
   HOMEBASE_BRIDGE_SECRET?: string;
   HOMEBASE_LOCAL_FIXTURE?: string;

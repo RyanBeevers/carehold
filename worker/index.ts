@@ -1,3 +1,4 @@
+import {stagingEnrollment} from './staging-enrollment';
 import {careBridge} from './homebase';
 import {careRedirect} from './homebase-redirect';
 import { makeAuth } from './auth';
@@ -213,6 +214,9 @@ async function handle(req:Request,env:CareEnv,ctx:ExecutionContext):Promise<Resp
       return json({ok:false,product:'carehold'},503);
     }
   }
+  if(env.HOMEBASE_INTEGRATION_STAGING==='true'&&path==='/api/auth/staging-setup')return stagingEnrollment(req,env,env.APP_ORIGIN,r=>makeAuth(env,true).handler(r));
+  if(env.HOMEBASE_INTEGRATION_STAGING==='true'&&path.startsWith('/api/auth/sign-up'))return json({error:'Staging registration closed'},403);
+  if(env.HOMEBASE_INTEGRATION_STAGING==='true'&&(path==='/api/push'||path.startsWith('/api/push/')))return json({error:'Notifications disabled in isolated staging'},403);
   if(path.startsWith('/api/auth/')) {
     if(path==='/api/auth/sign-up/email'&&req.method==='POST') {
       if(!env.PILOT_ACCESS_CODE||env.PILOT_ACCESS_CODE.length<16)bad(503,'Pilot registration is not configured.');
@@ -803,6 +807,7 @@ export default {
     }
   },
   async scheduled(_event:ScheduledEvent,env:CareEnv,ctx:ExecutionContext) {
+   if(env.HOMEBASE_INTEGRATION_STAGING==='true')return;
     ctx.waitUntil(reminders(env).catch(()=>console.error('Reminder cycle failed')));
   },
 };
