@@ -15,7 +15,7 @@ async function sameToken(a:string,b:string){
  return diff===0;
 }
 export async function stagingEnrollment(request:Request,env:Env,origin:string|undefined,signup:(r:Request)=>Promise<Response>,now=Date.now()){
- if(!stagingSetupEnabled(env,origin,now)||new URL(request.url).origin!==origin)return closed();
+ if(typeof origin!=='string'||!stagingSetupEnabled(env,origin,now)||new URL(request.url).origin!==origin)return closed();
  if(request.method!=='POST'||request.headers.get('origin')!==origin||!request.headers.get('content-type')?.startsWith('application/json'))return closed();
  if(!await sameToken(request.headers.get('x-homebase-setup')??'',env.STAGING_ENROLLMENT_TOKEN!))return closed();
  let body:Record<string,unknown>;
