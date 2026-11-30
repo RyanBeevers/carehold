@@ -1,6 +1,7 @@
+import {connectionOrigins,connectionReturn} from './homebase-redirect-origin';
 import type {CareEnv} from './types';
 import {makeAuth} from './auth';
-const home='http://localhost:5173',source='http://localhost:8793',upstream='http://127.0.0.1:8793',cookie='carehold-homebase-handoff';
+const cookie='carehold-homebase-handoff';
 const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
 const err=(error:string,status:number)=>json({error},status);
 const id=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
@@ -14,20 +15,21 @@ const adult="c.classification='adult' AND EXISTS(SELECT 1 FROM passkey p WHERE p
 function handoff(req:Request){const entries=(req.headers.get('cookie')??'').split(';').map(v=>v.trim()).filter(v=>v.startsWith(cookie+'='));const proof=entries.length===1?entries[0]!.slice(cookie.length+1):'';return hex(proof)?proof:null;}
 export async function careRedirect(req:Request,env:CareEnv,now=Date.now()){
  const url=new URL(req.url),db=env.DB,action=url.pathname.slice('/api/homebase/redirect-'.length);
- if(env.HOMEBASE_LOCAL_FIXTURE!=='true'||env.APP_ORIGIN!==source||!hex(env.HOMEBASE_BRIDGE_SECRET)||![source,upstream].includes(url.origin))return err('Redirect pilot not enabled',404);
+ const origins=connectionOrigins(env.HOMEBASE_LOCAL_FIXTURE,url.origin,env.APP_ORIGIN,env.HOMEBASE_REDIRECT_ORIGIN);
+ if(!origins||!hex(env.HOMEBASE_BRIDGE_SECRET))return err('Redirect pilot not enabled',404);
  if(req.method!=='POST')return err('Method not allowed',405);
  if(action==='enter'){
-  if(url.origin!==source||req.headers.get('origin')!==home)return err('Untrusted connection origin',403);
+  if(url.origin!==origins.source||req.headers.get('origin')!==origins.home)return err('Untrusted connection origin',403);
   if(!req.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded'))return err('Invalid handoff',400);
   const raw=await req.text();if(raw.length>512)return err('Invalid handoff',400);
   const p=new URLSearchParams(raw),requestId=p.get('requestId');if(!id(requestId)||p.getAll('requestId').length!==1)return err('Invalid request',400);
   const proof=random(),claim=await db.prepare('UPDATE homebase_redirect_requests SET browser_hash=? WHERE id=? AND browser_hash IS NULL AND approved_link_id IS NULL AND expires_at>?').bind(await hash(proof),requestId,now).run();
-  return claim.meta.changes===1?new Response(null,{status:303,headers:{Location:source+'/settings#homebase='+requestId,'Set-Cookie':cookie+'='+proof+'; HttpOnly; SameSite=Strict; Path=/api/homebase/; Max-Age=600','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}}):err('Request unavailable',409);
+  return claim.meta.changes===1?new Response(null,{status:303,headers:{Location:origins.source+'/settings#homebase='+requestId,'Set-Cookie':cookie+'='+proof+'; HttpOnly; SameSite=Strict; Path=/api/homebase/; Max-Age=600'+(origins.secure?'; Secure':''),'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}}):err('Request unavailable',409);
  }
  let b:Record<string,unknown>;try{const raw=await req.text();if(raw.length>4096)return err('Request too large',413);const v:unknown=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v as Record<string,unknown>;}catch{return err('Invalid request',400);}
  if(!id(b.requestId))return err('Invalid request',400);const requestId=b.requestId;
  if(action==='details'||action==='approve'){
-  if(url.origin!==source||req.headers.get('origin')!==source||req.headers.get('x-carehold-request')!=='1')return err('Untrusted origin',403);
+  if(url.origin!==origins.source||req.headers.get('origin')!==origins.source||req.headers.get('x-carehold-request')!=='1')return err('Untrusted origin',403);
   const proof=handoff(req),session=await makeAuth(env).api.getSession({headers:req.headers});
   if(!proof||!session?.user.id||!session.session.id||!id(b.householdId))return err('Open your adult care circle and start from Homebase',403);
   const browserHash=await hash(proof),subject=session.user.id,sessionId=session.session.id;
@@ -35,7 +37,7 @@ export async function careRedirect(req:Request,env:CareEnv,now=Date.now()){
   if(!eligible)return err('Adult membership and current passkey-enabled session required',403);
   if(action==='details'){
    const row=await db.prepare('SELECT home_account AS account,home_household AS household,expires_at AS expiresAt FROM homebase_redirect_requests WHERE id=? AND browser_hash=? AND approved_link_id IS NULL AND expires_at>?').bind(requestId,browserHash,now).first<{account:string;household:string;expiresAt:number}>();
-   return row?json({...row,sourceAccount:eligible.account,sourceHousehold:eligible.household,accountId:subject,scope:'read_only'}):err('Request unavailable',409);
+   return row?json({...row,sourceAccount:eligible.account,sourceHousehold:eligible.household,accountId:subject,scope:'read_only',returnUrl:connectionReturn(origins.home,requestId)}):err('Request unavailable',409);
   }
   if(b.confirm!==true||b.scope!=='read_only'||b.accountId!==subject)return err('Explicit temporary read-only consent required',400);
   const link=random(),codeHash=await hash(random()),expiresAt=now+600000;
@@ -43,7 +45,7 @@ export async function careRedirect(req:Request,env:CareEnv,now=Date.now()){
    db.prepare(`INSERT INTO homebase_care_links(id,household_id,user_id,session_id,challenge_hash,code_hash,expires_at) SELECT ?,m.household_id,s.userId,s.id,r.verifier_hash,?,? FROM homebase_redirect_requests r JOIN session s ON s.id=? AND s.userId=? JOIN household_members m ON m.user_id=s.userId AND m.household_id=? JOIN household_member_classes c ON c.household_id=m.household_id AND c.user_id=m.user_id WHERE r.id=? AND r.browser_hash=? AND r.approved_link_id IS NULL AND r.expires_at>? AND ${sessionExpiry} AND ${adult}`).bind(link,codeHash,expiresAt,sessionId,subject,b.householdId,requestId,browserHash,now,now),
    db.prepare('UPDATE homebase_redirect_requests SET approved_link_id=? WHERE id=? AND browser_hash=? AND approved_link_id IS NULL AND EXISTS(SELECT 1 FROM homebase_care_links WHERE id=?)').bind(link,requestId,browserHash,link)
   ]);
-  return results[1]?.meta.changes===1?json({ok:true,expiresAt}):err('Consent unavailable or membership changed',409);
+  return results[1]?.meta.changes===1?json({ok:true,expiresAt,returnUrl:connectionReturn(origins.home,requestId)}):err('Consent unavailable or membership changed',409);
  }
  if(!equal(req.headers.get('authorization')??'','Bearer '+env.HOMEBASE_BRIDGE_SECRET))return err('Unauthorized',401);
  if(action==='prepare'){
