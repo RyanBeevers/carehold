@@ -2,6 +2,7 @@ export interface CareEnv {
   DB: D1Database;
   HOMEBASE_BRIDGE_SECRET?: string;
   HOMEBASE_LOCAL_FIXTURE?: string;
+  HOMEBASE_REDIRECT_ORIGIN?: string;
   ASSETS: Fetcher;
   APP_ORIGIN: string;
   BETTER_AUTH_SECRET: string;
