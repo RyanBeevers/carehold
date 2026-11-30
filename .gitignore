@@ -12,3 +12,6 @@ coverage/
 
 # Local D1 exports contain authentication and medication data; never publish.
 backups/
+
+# Local IDE project metadata
+.idea/
