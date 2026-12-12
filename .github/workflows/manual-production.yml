@@ -97,4 +97,5 @@ jobs:
         run: bash scripts/github-deploy.sh production
 
       - name: Record deployed Git SHA
-        run: printf 'Deployment source: %s\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          printf 'Deployment source: %s\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
