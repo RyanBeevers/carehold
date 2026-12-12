@@ -1,8 +1,6 @@
 name: Carehold - Verify only (manual, no deploy)
 
 on:
-  push:
-    branches: ['feat/homebase-production-https']
   workflow_dispatch:
 
 permissions:
