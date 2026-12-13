@@ -39,3 +39,14 @@ test('GitHub backup encrypts plain SQL before upload and never uploads plaintext
     assert.match(workflow,/path: backups\/carehold-.*\.sql\.enc/);
   }
 });
+
+test('release builds enable Homebase consent and rehearse encrypted backup before upload',()=>{
+  for(const env of ['staging','production']) {
+    const workflow=load('.github/workflows/manual-'+env+'.yml');
+    assert.match(workflow,/run: npm run build:homebase/);
+  }
+  const backup=load('scripts/github-d1-backup.sh');
+  assert.match(backup,/openssl enc -d -aes-256-cbc/);
+  assert.match(backup,/cmp -s/);
+  assert.match(backup,/python3 scripts\/rehearse-release-backup\.py/);
+});
