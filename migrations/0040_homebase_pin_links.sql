@@ -28,3 +28,22 @@ WHEN NEW.classification IN ('child','teen')
 BEGIN UPDATE homebase_pin_links SET revoked_at=COALESCE(revoked_at,CAST(strftime('%s','now') AS INTEGER)*1000) WHERE user_id=NEW.user_id; END;
 CREATE TRIGGER homebase_pin_passkey_delete AFTER DELETE ON passkey
 BEGIN UPDATE homebase_pin_links SET revoked_at=COALESCE(revoked_at,CAST(strftime('%s','now') AS INTEGER)*1000) WHERE user_id=OLD.userId; END;
+-- Credential and encryption recovery changes are security events. These
+-- triggers only revoke persistent Homebase grants; they never alter source
+-- sessions, credentials, key material, envelopes or encrypted records.
+CREATE TRIGGER homebase_pin_password_change AFTER UPDATE OF password ON account
+WHEN OLD.password IS NOT NEW.password
+BEGIN UPDATE homebase_pin_links SET revoked_at=COALESCE(revoked_at,CAST(strftime('%s','now') AS INTEGER)*1000) WHERE user_id IN (OLD.userId,NEW.userId); END;
+CREATE TRIGGER homebase_pin_password_delete AFTER DELETE ON account
+WHEN OLD.password IS NOT NULL
+BEGIN UPDATE homebase_pin_links SET revoked_at=COALESCE(revoked_at,CAST(strftime('%s','now') AS INTEGER)*1000) WHERE user_id=OLD.userId; END;
+-- Both committed legacy migration and committed recovery rotation change
+-- message_device_keys.public_jwk inside their existing atomic batches.
+CREATE TRIGGER homebase_pin_writing_key_change AFTER UPDATE OF public_jwk ON message_device_keys
+WHEN OLD.public_jwk IS NOT NEW.public_jwk
+BEGIN UPDATE homebase_pin_links SET revoked_at=COALESCE(revoked_at,CAST(strftime('%s','now') AS INTEGER)*1000) WHERE user_id=OLD.user_id; END;
+CREATE TRIGGER homebase_pin_recovery_change AFTER UPDATE OF public_jwk,envelope_json ON message_account_recovery
+WHEN OLD.public_jwk IS NOT NEW.public_jwk OR OLD.envelope_json IS NOT NEW.envelope_json
+BEGIN UPDATE homebase_pin_links SET revoked_at=COALESCE(revoked_at,CAST(strftime('%s','now') AS INTEGER)*1000) WHERE user_id=OLD.user_id; END;
+CREATE TRIGGER homebase_pin_recovery_delete AFTER DELETE ON message_account_recovery
+BEGIN UPDATE homebase_pin_links SET revoked_at=COALESCE(revoked_at,CAST(strftime('%s','now') AS INTEGER)*1000) WHERE user_id=OLD.user_id; END;
