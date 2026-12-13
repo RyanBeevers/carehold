@@ -26,4 +26,8 @@ npx wrangler d1 export "carehold-$target" --remote --env "$target" --output="$ba
 test -s "$backup_dir/backup.sql" || { echo "D1 backup was empty" >&2; exit 1; }
 openssl enc -aes-256-cbc -salt -pbkdf2 -iter 250000 -in "$backup_dir/backup.sql" -out "$filename" -pass env:D1_BACKUP_PASSPHRASE
 test -s "$filename" || { echo "Encrypted backup missing" >&2; exit 1; }
-echo "Encrypted $target backup prepared for the required artifact upload."
+# Verify the exact encrypted bytes are restorable before artifact upload or migration.
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 250000 -in "$filename" -out "$backup_dir/restored.sql" -pass env:D1_BACKUP_PASSPHRASE
+cmp -s "$backup_dir/backup.sql" "$backup_dir/restored.sql" || { echo "Backup round trip mismatch" >&2; exit 1; }
+python3 scripts/rehearse-release-backup.py "$backup_dir/restored.sql" migrations
+echo "Encrypted $target backup prepared and restore/migration rehearsal passed."

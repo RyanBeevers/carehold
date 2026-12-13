@@ -62,7 +62,7 @@ printf '\nApplying the reviewed production D1 migrations...\n'
 npx wrangler d1 migrations apply carehold-production --remote --env production
 
 printf '\nBuilding fresh assets from verified main and deploying production Worker...\n'
-npm run build
+npm run build:homebase
 npx wrangler deploy --env production
 
 printf '\nSmoke-checking production schema readiness (not a functional security review)...\n'
